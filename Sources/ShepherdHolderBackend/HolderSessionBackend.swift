@@ -182,9 +182,21 @@ public actor HolderSessionBackend: SessionBackend {
         defer { attachment.detach() }
         // Text and Enter in one go would be taken for a paste with a newline in it, not a submit.
         let body = attachment.modes.contains(2004) ? Array("\u{1b}[200~\(text)\u{1b}[201~".utf8) : Array(text.utf8)
+        let sessionUUID = record.claudeSessionID ?? record.id
+        let idleBefore = published[sessionUUID]?.attention.kind != .working
+        let stateBefore = hookStates.state(forSessionUUID: sessionUUID)?.updatedAt
         attachment.send(body)
         if pace.afterText > 0 { try? await Task.sleep(nanoseconds: pace.afterText) }
         attachment.send([13])
+        // Claude Code sometimes takes that Enter for part of the paste and leaves the text sitting in the composer. An
+        // idle agent starts working the moment a prompt is submitted, so if its hook state has not moved, press Enter again.
+        if pace.afterText > 0, idleBefore {
+            for _ in 0..<3 {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                if hookStates.state(forSessionUUID: sessionUUID)?.updatedAt != stateBefore { break }
+                attachment.send([13])
+            }
+        }
         markSeen(id)
     }
 
